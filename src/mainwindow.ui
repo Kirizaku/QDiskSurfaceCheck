@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QWidget" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>820</width>
+    <height>520</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>QDisk Surface Check</string>
+  </property>
+  <layout class="QVBoxLayout" name="mainLayout">
+   <item>
+    <layout class="QHBoxLayout" name="sourceLayout" stretch="0,1,0,0,0">
+     <item>
+      <widget class="QLabel" name="sourceLabel">
+       <property name="text">
+        <string>Source</string>
+       </property>
+       <property name="buddy">
+        <cstring>devices</cstring>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="devices"/>
+     </item>
+     <item>
+      <widget class="QPushButton" name="refresh">
+       <property name="text">
+        <string>Refresh disks</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="language">
+       <property name="text">
+        <string>Language</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="about">
+       <property name="text">
+        <string>About</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QTabWidget" name="tabs">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="surfacePage">
+      <attribute name="title">
+       <string>Surface scan</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="scanLayout" stretch="0,0,1,0,0,0,0,0">
+       <item>
+        <layout class="QFormLayout" name="scanFields">
+         <item row="0" column="0">
+          <widget class="QLabel" name="offsetLabel">
+           <property name="text">
+            <string>Start LBA</string>
+           </property>
+           <property name="buddy">
+            <cstring>offset</cstring>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="QLineEdit" name="offset">
+           <property name="text">
+            <string notr="true">0</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="lengthLabel">
+           <property name="text">
+            <string>Length (sectors)</string>
+           </property>
+           <property name="buddy">
+            <cstring>length</cstring>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QLineEdit" name="length">
+           <property name="placeholderText">
+            <string>To end of source</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="blockLabel">
+           <property name="text">
+            <string>Sectors per request</string>
+           </property>
+           <property name="buddy">
+            <cstring>blockSize</cstring>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="QLineEdit" name="blockSize">
+           <property name="placeholderText">
+            <string>Auto (128 KiB)</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QCheckBox" name="direct">
+           <property name="text">
+            <string>Bypass OS read cache</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="scanActions">
+         <item>
+          <widget class="QPushButton" name="start">
+           <property name="text">
+            <string>Scan</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="pause">
+           <property name="text">
+            <string>Pause</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="stop">
+           <property name="text">
+            <string>Stop</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="sectors">
+           <property name="text">
+            <string>View sector…</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="scanView">
+           <item><property name="text"><string>Map</string></property></item>
+           <item><property name="text"><string>Speed graph</string></property></item>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="latest">
+           <property name="text">
+            <string>Latest</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="scanActionSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>0</width>
+             <height>0</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="scanMap" stretch="1,0,0">
+         <item>
+          <layout class="QVBoxLayout" name="mapHost"/>
+         </item>
+         <item>
+          <widget class="QScrollBar" name="mapScroll">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <layout class="QGridLayout" name="legend"/>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="position"/>
+       </item>
+       <item>
+        <widget class="QLabel" name="errorTitle">
+         <property name="text">
+          <string>Read errors</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPlainTextEdit" name="errorLog">
+         <property name="maximumSize">
+          <size>
+           <width>16777215</width>
+           <height>110</height>
+          </size>
+         </property>
+         <property name="readOnly">
+          <bool>true</bool>
+         </property>
+         <property name="placeholderText">
+          <string>No read errors</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QProgressBar" name="bar">
+         <property name="maximum">
+          <number>1000</number>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="scanStatus"/>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="smartPage">
+      <attribute name="title">
+       <string>SMART</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="smartLayout" stretch="0,1">
+       <item alignment="Qt::AlignLeft">
+        <widget class="QPushButton" name="smart">
+         <property name="text">
+          <string>Refresh SMART</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="smartHost"/>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

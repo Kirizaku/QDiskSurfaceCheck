@@ -1,0 +1,323 @@
+name: Build release packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['[0-9]*', 'v[0-9]*']
+
+concurrency:
+  group: qdisk-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    name: Validate release version
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Determine release tag
+        id: version
+        shell: bash
+        run: |
+          project_version="$(sed -nE 's/^project\([^ ]+ VERSION ([0-9.]+) .*$/\1/p' CMakeLists.txt)"
+          if [[ ! "$project_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not read the project version from CMakeLists.txt" >&2
+            exit 1
+          fi
+          tag="v$project_version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+            if [[ "${tag#v}" != "$project_version" ]]; then
+              echo "Tag $tag must match CMake project version $project_version" >&2
+              exit 1
+            fi
+          fi
+          existing="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          tag_commit="$(printf '%s\n' "$existing" | awk 'NF {commit=$1} /\^\{\}$/ {print $1; found=1; exit} END {if (!found && commit) print commit}')"
+          if [[ -n "$tag_commit" && "$tag_commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "Tag $tag points to a different commit; choose that tag or bump the version." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: metadata
+    name: ${{ matrix.label }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            label: Windows 7 and newer · x86 · Qt 5.15
+            windows_label: windows-7-and-newer-x86
+            cmake_arch: Win32
+            qt_major: 5
+            qt_version: '5.15.2'
+            qt_archives: 'qtbase qttools qtsvg'
+            qt_arch: win32_msvc2019
+            toolset: v142
+          - arch: x64
+            label: Windows 7 and newer · x64 · Qt 5.15
+            windows_label: windows-7-and-newer-x64
+            cmake_arch: x64
+            qt_major: 5
+            qt_version: '5.15.2'
+            qt_archives: 'qtbase qttools qtsvg'
+            qt_arch: win64_msvc2019_64
+            toolset: v142
+          - arch: x64
+            label: Windows 10 and newer · x64 · Qt 6.8
+            windows_label: windows-10-and-newer-x64
+            cmake_arch: x64
+            qt_major: 6
+            qt_version: '6.8.3'
+            qt_archives: 'qtbase qttools qtsvg'
+            qt_arch: win64_msvc2022_64
+            toolset: v143
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MSVC v142 for the Windows 7 build
+        if: matrix.qt_major == 5
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $component = 'Microsoft.VisualStudio.Component.VC.14.29.16.11.x86.x64'
+          $existing = & $vswhere -latest -products '*' -requires $component -property installationPath
+          if (-not $existing) {
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vs) { throw 'Visual Studio with C++ tools was not found' }
+            $setup = Join-Path (Split-Path $vswhere) 'setup.exe'
+            $install = Start-Process $setup -Wait -PassThru -ArgumentList @(
+              'modify', '--installPath', ('"' + $vs + '"'), '--add', $component,
+              '--quiet', '--norestart'
+            )
+            if ($install.ExitCode -notin @(0, 3010)) { throw "Visual Studio setup exit code: $($install.ExitCode)" }
+            if (-not (& $vswhere -latest -products '*' -requires $component -property installationPath)) {
+              throw 'MSVC v142 was not installed'
+            }
+          }
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt_version }}
+          arch: ${{ matrix.qt_arch }}
+          archives: ${{ matrix.qt_archives }}
+      - name: Configure
+        run: cmake -S . -B build -A ${{ matrix.cmake_arch }} -T ${{ matrix.toolset }} -DQDISK_SURFACE_CHECK_QT_MAJOR=${{ matrix.qt_major }}
+      - run: cmake --build build --config Release --parallel
+      - name: Stage portable distribution
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $deployTool = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          if (-not (Test-Path -LiteralPath $deployTool -PathType Leaf)) {
+            throw "windeployqt is missing from the installed Qt kit: $deployTool"
+          }
+          & $deployTool --release --no-compiler-runtime stage/qdisksurfacecheck.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path stage/platforms/qwindows.dll)) { throw 'Qt Windows platform plugin is missing' }
+          foreach ($dll in 'libEGL.dll', 'libGLESv2.dll', 'D3Dcompiler_47.dll', 'opengl32sw.dll') {
+            $file = Join-Path stage $dll
+            if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
+          }
+          foreach ($plugin in 'iconengines', 'imageformats', 'generic', 'networkinformation', 'tls') {
+            $folder = Join-Path stage $plugin
+            if (Test-Path -LiteralPath $folder -PathType Container) {
+              Remove-Item -LiteralPath $folder -Recurse -Force
+            }
+          }
+          if ((Test-Path stage/translations) -and !(Get-ChildItem stage/translations -Force)) {
+            Remove-Item stage/translations
+          }
+      - name: Bundle smartmontools
+        shell: pwsh
+        run: ./packaging/bundle-smartmontools.ps1 -Architecture ${{ matrix.arch }} -Stage stage
+      - name: Create portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = "dist/qdisksurfacecheck-${{ needs.metadata.outputs.tag }}-${{ matrix.windows_label }}-qt${{ matrix.qt_major }}.zip"
+          Compress-Archive -Path stage/* -DestinationPath $zip
+      - name: Check portable ZIP startup
+        shell: pwsh
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP "qdisk-$env:GITHUB_RUN_ID"
+          Expand-Archive -LiteralPath (Get-Item dist/*.zip).FullName -DestinationPath $portable
+          foreach ($file in 'smartctl.exe', 'drivedb.h', 'licenses/LICENSE', 'licenses/smartmontools/COPYING.txt') {
+            if (!(Test-Path (Join-Path $portable $file) -PathType Leaf)) { throw "Missing $file" }
+          }
+          # Prevent the installed Qt kit from masking missing DLLs or plugins.
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = $null
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = $null
+          $app = Start-Process -FilePath (Join-Path $portable 'qdisksurfacecheck.exe') -WorkingDirectory $portable -PassThru
+          try {
+            for ($i = 0; $i -lt 100; ++$i) {
+              Start-Sleep -Milliseconds 200
+              $app.Refresh()
+              if ($app.HasExited) { throw "Application exited with code $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq 'QDisk Surface Check') { break }
+            }
+            if ($app.MainWindowTitle -ne 'QDisk Surface Check') { throw "Startup failed: $($app.MainWindowTitle)" }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.windows_label }}-qt${{ matrix.qt_major }}
+          path: dist/*.zip
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  deb:
+    needs: metadata
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            target: debian13
+            label: Debian 13
+          - image: ubuntu:24.04
+            target: ubuntu24.04
+            label: Ubuntu 24.04 LTS
+          - image: ubuntu:26.04
+            target: ubuntu26.04
+            label: Ubuntu 26.04 LTS
+    container: ${{ matrix.image }}
+    name: ${{ matrix.label }} · DEB package
+    steps:
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y cmake g++ make git ca-certificates file qt6-base-dev qt6-svg-dev qt6-l10n-tools dpkg-dev libgl-dev libglx-dev
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQDISK_DEB_TARGET=${{ matrix.target }}
+      - run: cmake --build build --parallel
+      - name: Build and label DEB package
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          DISTRO_TARGET: ${{ matrix.target }}
+        run: |
+          cpack --config build/CPackConfig.cmake -G DEB -B dist
+          case "$DISTRO_TARGET" in
+            debian13) distro=debian-13 ;;
+            ubuntu24.04) distro=ubuntu-24.04 ;;
+            ubuntu26.04) distro=ubuntu-26.04 ;;
+          esac
+          package="$(find dist -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$package"
+          mv "$package" "dist/qdisksurfacecheck-${RELEASE_TAG}-${distro}-x86_64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-x86_64-deb
+          path: dist/*.deb
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  rpm:
+    needs: metadata
+    name: Fedora 45 · RPM package
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - run: dnf install -y cmake gcc-c++ git qt6-qtbase-devel qt6-qtsvg-devel qt6-linguist make rpm-build redhat-rpm-config
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel
+      - name: Build and label RPM package
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          cpack --config build/CPackConfig.cmake -G RPM -B dist
+          package="$(find dist -maxdepth 1 -type f -name '*.rpm' -print -quit)"
+          test -n "$package"
+          mv "$package" "dist/qdisksurfacecheck-${RELEASE_TAG}-fedora-x86_64.rpm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-45-x86_64-rpm
+          path: dist/*.rpm
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  appimage:
+    needs: metadata
+    name: Linux · AppImage (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev libqt6svg6-dev qt6-l10n-tools qt6-wayland qmake6 desktop-file-utils libgl-dev libglx-dev
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel
+      - run: bash packaging/appimage.sh build dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-AppImage
+          path: dist/*.AppImage
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Create GitHub draft release
+    needs: [metadata, windows, deb, rpm, appimage]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check package count
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(dist/*.zip dist/*.deb dist/*.rpm dist/*.AppImage)
+          if (( ${#packages[@]} != 8 )); then
+            echo "Expected 8 packages, found ${#packages[@]}" >&2
+            exit 1
+          fi
+      - name: Check existing releases
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+        with:
+          script: |
+            const repo = context.repo
+            const tag = process.env.RELEASE_TAG
+            const api = github.rest.repos
+            let draft
+            for await (const {data} of github.paginate.iterator(api.listReleases, {...repo, per_page: 100})) {
+              for (const release of data.filter(r => r.tag_name === tag)) {
+                if (!release.draft) throw new Error(`Release ${tag} is already published`)
+                if (draft || release.target_commitish !== context.sha) {
+                  throw new Error(`Check existing drafts for ${tag} before rebuilding this commit`)
+                }
+                draft = release
+              }
+            }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.metadata.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage

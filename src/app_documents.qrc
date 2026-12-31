@@ -1,0 +1,9 @@
+<RCC>
+ <qresource prefix="/about">
+  <file alias="LICENSE">../LICENSE</file>
+  <file alias="THIRD_PARTY_NOTICES.md">../THIRD_PARTY_NOTICES.md</file>
+ </qresource>
+ <qresource prefix="/icons">
+  <file alias="qdisksurfacecheck.svg">../data/icons/qdisksurfacecheck.svg</file>
+ </qresource>
+</RCC>
