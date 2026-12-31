@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=QDisk Surface Check
+Comment=Scan disks, read SMART data and inspect sectors
+Exec=qdisksurfacecheck
+Icon=qdisksurfacecheck
+Terminal=false
+Categories=System;
+Keywords=disk;SMART;sectors;diagnostics;
